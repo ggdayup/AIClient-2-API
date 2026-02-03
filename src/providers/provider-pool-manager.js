@@ -34,17 +34,17 @@ export class ProviderPoolManager {
         this.maxErrorCount = options.maxErrorCount ?? 10; // Default to 10 errors before marking unhealthy
         this.healthCheckInterval = options.healthCheckInterval ?? 10 * 60 * 1000; // Default to 10 minutes
 
-            // 日志级别控制
+        // 日志级别控制
         this.logLevel = options.logLevel || 'info'; // 'debug', 'info', 'warn', 'error'
-        
+
         // 添加防抖机制，避免频繁的文件 I/O 操作
         this.saveDebounceTime = options.saveDebounceTime || 1000; // 默认1秒防抖
         this.saveTimer = null;
         this.pendingSaves = new Set(); // 记录待保存的 providerType
-        
+
         // Fallback 链配置
         this.fallbackChain = options.globalConfig?.providerFallbackChain || {};
-        
+
         // Model Fallback 映射配置
         this.modelFallbackMapping = options.globalConfig?.modelFallbackMapping || {};
 
@@ -59,22 +59,22 @@ export class ProviderPoolManager {
             global: options.globalConfig?.REFRESH_CONCURRENCY_GLOBAL ?? 2, // 全局最大并行提供商数
             perProvider: options.globalConfig?.REFRESH_CONCURRENCY_PER_PROVIDER ?? 1 // 每个提供商内部最大并行数
         };
-        
+
         this.activeProviderRefreshes = 0; // 当前正在刷新的提供商类型数量
         this.globalRefreshWaiters = []; // 等待全局并发槽位的任务
-        
+
         this.warmupTarget = options.globalConfig?.WARMUP_TARGET || 0; // 默认预热0个节点
         this.refreshingUuids = new Set(); // 正在刷新的节点 UUID 集合
-        
+
         this.refreshQueues = {}; // 按 providerType 分组的队列
         // 缓冲队列机制：延迟5秒，去重后再执行刷新
         this.refreshBufferQueues = {}; // 按 providerType 分组的缓冲队列
         this.refreshBufferTimers = {}; // 按 providerType 分组的定时器
         this.bufferDelay = options.globalConfig?.REFRESH_BUFFER_DELAY ?? 5000; // 默认5秒缓冲延迟
-        
+
         // 用于并发选点时的原子排序辅助（自增序列）
         this._selectionSequence = 0;
- 
+
         this.initializeProviderStatus();
     }
 
@@ -83,12 +83,12 @@ export class ProviderPoolManager {
      */
     async checkAndRefreshExpiringNodes() {
         this._log('info', 'Checking nodes for approaching expiration dates using provider adapters...');
-        
+
         for (const providerType in this.providerStatus) {
             const providers = this.providerStatus[providerType];
             for (const providerStatus of providers) {
                 const config = providerStatus.config;
-                
+
                 // 根据 providerType 确定配置文件路径字段名
                 let configPath = null;
                 if (providerType.startsWith('claude-kiro')) {
@@ -104,7 +104,7 @@ export class ProviderPoolManager {
                 } else if (providerType.startsWith('openai-codex')) {
                     configPath = config.CODEX_OAUTH_CREDS_FILE_PATH;
                 }
-                
+
                 // logger.info(`Checking node ${providerStatus.uuid} (${providerType}) expiry date... configPath: ${configPath}`);
                 // 排除不健康和禁用的节点
                 if (!config.isHealthy || config.isDisabled) continue;
@@ -137,7 +137,7 @@ export class ProviderPoolManager {
 
         for (const type in this.providerStatus) {
             const pool = this.providerStatus[type];
-            
+
             // 挑选当前提供商下需要预热的节点
             const candidates = pool
                 .filter(p => p.config.isHealthy && !p.config.isDisabled && !this.refreshingUuids.has(p.uuid))
@@ -174,7 +174,7 @@ export class ProviderPoolManager {
      */
     _enqueueRefresh(providerType, providerStatus, force = false) {
         const uuid = providerStatus.uuid;
-        
+
         // 如果已经在刷新中，直接返回
         if (this.refreshingUuids.has(uuid)) {
             this._log('debug', `Node ${uuid} is already in refresh queue.`);
@@ -195,17 +195,17 @@ export class ProviderPoolManager {
         }
 
         const bufferQueue = this.refreshBufferQueues[providerType];
-        
+
         // 检查是否已在缓冲队列中
         const existing = bufferQueue.get(uuid);
         const isNewEntry = !existing;
-        
+
         // 更新或添加节点（保留 force: true 状态）
         bufferQueue.set(uuid, {
             providerStatus,
             force: existing ? (existing.force || force) : force
         });
-        
+
         if (isNewEntry) {
             this._log('debug', `Node ${uuid} added to buffer queue for ${providerType}. Buffer size: ${bufferQueue.size}`);
         } else {
@@ -259,7 +259,7 @@ export class ProviderPoolManager {
      */
     _enqueueRefreshImmediate(providerType, providerStatus, force = false) {
         const uuid = providerStatus.uuid;
-        
+
         // 再次检查是否已经在刷新中（防止并发问题）
         if (this.refreshingUuids.has(uuid)) {
             this._log('debug', `Node ${uuid} is already in refresh queue (immediate check).`);
@@ -285,13 +285,13 @@ export class ProviderPoolManager {
                 this._log('error', `Failed to process refresh for node ${uuid}: ${err.message}`);
             } finally {
                 this.refreshingUuids.delete(uuid);
-                
+
                 // 再次获取当前队列引用
                 const currentQueue = this.refreshQueues[providerType];
                 if (!currentQueue) return;
 
                 currentQueue.activeCount--;
-                
+
                 // 1. 尝试从当前提供商队列中取下一个任务
                 if (currentQueue.waitingTasks.length > 0) {
                     const nextTask = currentQueue.waitingTasks.shift();
@@ -306,7 +306,7 @@ export class ProviderPoolManager {
                         this.activeProviderRefreshes--;
                         delete this.refreshQueues[providerType]; // 清理空队列
                     }
-                    
+
                     // 3. 尝试启动下一个等待中的提供商队列
                     if (this.globalRefreshWaiters.length > 0) {
                         const nextProviderStart = this.globalRefreshWaiters.shift();
@@ -358,7 +358,7 @@ export class ProviderPoolManager {
      */
     async _refreshNodeToken(providerType, providerStatus, force = false) {
         const config = providerStatus.config;
-        
+
         // 检查刷新次数是否已达上限（最大5次）
         const currentRefreshCount = config.refreshCount || 0;
         if (currentRefreshCount >= 5 && !force) {
@@ -367,7 +367,7 @@ export class ProviderPoolManager {
             this.markProviderUnhealthyImmediately(providerType, config, 'Maximum refresh count (3) reached');
             return;
         }
-        
+
         // 添加5秒内的随机等待时间，避免并发刷新时的冲突
         // const randomDelay = Math.floor(Math.random() * 5000);
         // this._log('info', `Starting token refresh for node ${providerStatus.uuid} (${providerType}) with ${randomDelay}ms delay`);
@@ -383,11 +383,11 @@ export class ProviderPoolManager {
                 MODEL_PROVIDER: providerType
             };
             const serviceAdapter = getServiceAdapter(tempConfig);
-            
+
             // 调用适配器的 refreshToken 方法（内部封装了具体的刷新逻辑）
             if (typeof serviceAdapter.refreshToken === 'function') {
                 const startTime = Date.now();
-                force ? await serviceAdapter.forceRefreshToken() : await serviceAdapter.refreshToken() 
+                force ? await serviceAdapter.forceRefreshToken() : await serviceAdapter.refreshToken()
                 const duration = Date.now() - startTime;
                 this._log('info', `Token refresh successful for node ${providerStatus.uuid} (Duration: ${duration}ms)`);
             } else {
@@ -408,34 +408,34 @@ export class ProviderPoolManager {
      */
     _calculateNodeScore(providerStatus, now = Date.now()) {
         const config = providerStatus.config;
-        
+
         // 1. 基础健康分：不健康的排最后
         if (!config.isHealthy || config.isDisabled) return 1e18;
-        
+
         // 2. 预热/刷新分：60秒内刷新过且使用次数极少的节点视为“新鲜”，分数极低（最高优）
         const lastHealthCheckTime = config.lastHealthCheckTime ? new Date(config.lastHealthCheckTime).getTime() : 0;
-        const isFresh = lastHealthCheckTime && (now - lastHealthCheckTime < 60000); 
+        const isFresh = lastHealthCheckTime && (now - lastHealthCheckTime < 60000);
         if (isFresh) return -2e18 + (config.usageCount || 0) * 10000 + (now - lastHealthCheckTime); // 极其优先
- 
+
         // 3. 权重计算逻辑：
         // 改进点：使用 lastUsedTime + usageCount 惩罚 + selectionSequence 惩罚
         // selectionSequence 用于在同一毫秒内彻底打破平局
-        
+
         const lastUsedTime = config.lastUsed ? new Date(config.lastUsed).getTime() : (now - 86400000); // 没用过的视为 24 小时前用过（更旧）
         const usageCount = config.usageCount || 0;
         const lastSelectionSeq = config._lastSelectionSeq || 0;
-        
+
         // 核心目标：选分最小的。
         // - lastUsedTime 越久，分越小。
         // - usageCount 越多，分越大。
         // - lastSelectionSeq 越大（最近选过），分越大。
-        
+
         // usageCount * 10000: 每多用一次，权重增加 10 秒
         // lastSelectionSeq * 1000: 即使毫秒时间相同，序列号也会让分数产生差异（增加 1 秒权重）
         // 这样可以确保在毫秒级并发下，刚被选中的节点会立刻排到队列末尾
         const baseScore = lastUsedTime + (usageCount * 10000);
         const sequenceScore = lastSelectionSeq * 1000;
-        
+
         return baseScore + sequenceScore;
     }
 
@@ -484,21 +484,24 @@ export class ProviderPoolManager {
             }
             this.providerPools[providerType].forEach((providerConfig) => {
                 // Ensure initial health and usage stats are present in the config
-                providerConfig.isHealthy = providerConfig.isHealthy !== undefined ? providerConfig.isHealthy : true;
+                // --- V2: Startup Health Recovery ---
+                // We reset isHealthy to true on startup to prevent "sticky" unhealthy states
+                // especially in containerized environments where restarts should clear transient errors.
+                providerConfig.isHealthy = true;
                 providerConfig.isDisabled = providerConfig.isDisabled !== undefined ? providerConfig.isDisabled : false;
                 providerConfig.lastUsed = providerConfig.lastUsed !== undefined ? providerConfig.lastUsed : null;
                 providerConfig.usageCount = providerConfig.usageCount !== undefined ? providerConfig.usageCount : 0;
-                providerConfig.errorCount = providerConfig.errorCount !== undefined ? providerConfig.errorCount : 0;
-                
+                providerConfig.errorCount = 0; // Reset error count on startup
+
                 // --- V2: 刷新监控字段 ---
                 providerConfig.needsRefresh = providerConfig.needsRefresh !== undefined ? providerConfig.needsRefresh : false;
                 providerConfig.refreshCount = providerConfig.refreshCount !== undefined ? providerConfig.refreshCount : 0;
-                
+
                 // 优化2: 简化 lastErrorTime 处理逻辑
                 providerConfig.lastErrorTime = providerConfig.lastErrorTime instanceof Date
                     ? providerConfig.lastErrorTime.toISOString()
                     : (providerConfig.lastErrorTime || null);
-                
+
                 // 健康检测相关字段
                 providerConfig.lastHealthCheckTime = providerConfig.lastHealthCheckTime || null;
                 providerConfig.lastHealthCheckModel = providerConfig.lastHealthCheckModel || null;
@@ -531,15 +534,15 @@ export class ProviderPoolManager {
             this._log('error', `Invalid providerType: ${providerType}`);
             return null;
         }
- 
+
         // 使用标志位 + 异步等待实现更强力的互斥锁
         // 这种方式能更好地处理同一微任务循环内的并发
         while (this._isSelecting[providerType]) {
             await new Promise(resolve => setImmediate(resolve));
         }
-        
+
         this._isSelecting[providerType] = true;
-        
+
         try {
             // 在锁内部执行同步选择
             return this._doSelectProvider(providerType, requestedModel, options);
@@ -554,13 +557,13 @@ export class ProviderPoolManager {
      */
     _doSelectProvider(providerType, requestedModel, options) {
         const availableProviders = this.providerStatus[providerType] || [];
-        
+
         // 检查并恢复已到恢复时间的提供商
         this._checkAndRecoverScheduledProviders(providerType);
-        
+
         // 获取固定时间戳，确保排序过程中一致
         const now = Date.now();
-        
+
         let availableAndHealthyProviders = availableProviders.filter(p =>
             p.config.isHealthy && !p.config.isDisabled && !p.config.needsRefresh
         );
@@ -586,7 +589,27 @@ export class ProviderPoolManager {
         }
 
         if (availableAndHealthyProviders.length === 0) {
-            this._log('warn', `No available and healthy providers for type: ${providerType}`);
+            this._log('warn', `No available and healthy providers for type: ${providerType}. Entering Last Resort mode.`);
+
+            // --- V2: Last Resort Selection ---
+            // If every node is unhealthy, try selecting the one that failed the longest time ago.
+            const lastResorts = availableProviders.filter(p => !p.config.isDisabled);
+            if (lastResorts.length > 0) {
+                const selected = lastResorts.sort((a, b) => {
+                    const timeA = a.config.lastErrorTime ? new Date(a.config.lastErrorTime).getTime() : 0;
+                    const timeB = b.config.lastErrorTime ? new Date(b.config.lastErrorTime).getTime() : 0;
+                    return timeA - timeB; // Earliest error first
+                })[0];
+
+                this._log('warn', `Last Resort activated: Selecting unhealthy node ${selected.config.uuid} as it was the earliest to fail.`);
+
+                // Immediately trigger a background health check to try and restore it
+                this._checkProviderHealth(providerType, selected.config, true).catch(() => { });
+
+                return selected.config;
+            }
+
+            this._log('error', `No providers available for type: ${providerType} (all disabled or pool empty)`);
             return null;
         }
 
@@ -603,11 +626,11 @@ export class ProviderPoolManager {
         // 始终更新 lastUsed（确保 LRU 策略生效，避免并发请求选到同一个 provider）
         // usageCount 只在请求成功后才增加（由 skipUsageCount 控制）
         selected.config.lastUsed = new Date().toISOString();
-        
+
         // 更新自增序列号，确保即使毫秒级并发，也能在下一轮排序中被区分开
         this._selectionSequence++;
         selected.config._lastSelectionSeq = this._selectionSequence;
-        
+
         // 强制打印选中日志，方便排查并发问题
         this._log('info', `[Concurrency Control] Atomic selection: ${selected.config.uuid} (Seq: ${this._selectionSequence})`);
 
@@ -618,7 +641,7 @@ export class ProviderPoolManager {
         this._debouncedSave(providerType);
 
         this._log('debug', `Selected provider for ${providerType} (LRU): ${selected.config.uuid}${requestedModel ? ` for model: ${requestedModel}` : ''}${options.skipUsageCount ? ' (skip usage count)' : ''}`);
-        
+
         return selected.config;
     }
 
@@ -653,11 +676,11 @@ export class ProviderPoolManager {
         // ==========================
         // 优先级 1: Provider Fallback Chain (同协议/兼容协议的回退)
         // ==========================
-        
+
         // 记录尝试过的类型，避免循环
         const triedTypes = new Set();
         const typesToTry = [providerType];
-        
+
         const fallbackTypes = this.fallbackChain[providerType] || [];
         if (Array.isArray(fallbackTypes)) {
             typesToTry.push(...fallbackTypes);
@@ -681,7 +704,7 @@ export class ProviderPoolManager {
                 // 检查协议前缀是否兼容
                 const primaryProtocol = getProtocolPrefix(providerType);
                 const fallbackProtocol = getProtocolPrefix(currentType);
-                
+
                 if (primaryProtocol !== fallbackProtocol) {
                     this._log('debug', `Skipping fallback type ${currentType}: protocol mismatch (${primaryProtocol} vs ${fallbackProtocol})`);
                     continue;
@@ -697,7 +720,7 @@ export class ProviderPoolManager {
 
             // 尝试从当前类型选择提供商（现在是异步的）
             const selectedConfig = await this.selectProvider(currentType, requestedModel, options);
-            
+
             if (selectedConfig) {
                 if (currentType !== providerType) {
                     this._log('info', `Fallback activated (Chain): ${providerType} -> ${currentType} (uuid: ${selectedConfig.uuid})`);
@@ -721,16 +744,16 @@ export class ProviderPoolManager {
 
             if (targetProviderType && targetModel) {
                 this._log('info', `Trying Model Fallback Mapping for ${requestedModel}: -> ${targetProviderType} (${targetModel})`);
-                
+
                 // 递归调用 selectProviderWithFallback，但这次针对目标提供商类型
                 // 注意：这里我们直接尝试从目标提供商池中选择，因为如果再次递归可能会导致死循环或逻辑复杂化
                 // 简单起见，我们直接尝试选择目标提供商
-                
+
                 // 检查目标类型是否有配置的池
                 if (this.providerStatus[targetProviderType] && this.providerStatus[targetProviderType].length > 0) {
                     // 尝试从目标类型选择提供商（使用转换后的模型名，现在是异步的）
                     const selectedConfig = await this.selectProvider(targetProviderType, targetModel, options);
-                    
+
                     if (selectedConfig) {
                         this._log('info', `Fallback activated (Model Mapping): ${providerType} (${requestedModel}) -> ${targetProviderType} (${targetModel}) (uuid: ${selectedConfig.uuid})`);
                         return {
@@ -744,29 +767,29 @@ export class ProviderPoolManager {
                         // 例如 claude-kiro-oauth (mapped) -> claude-custom (chain)
                         // 这需要我们小心处理，避免无限递归。
                         // 我们可以手动检查目标类型的 fallback chain
-                        
+
                         const targetFallbackTypes = this.fallbackChain[targetProviderType] || [];
                         for (const fallbackType of targetFallbackTypes) {
-                             // 检查协议兼容性 (目标类型 vs 它的 fallback)
-                             const targetProtocol = getProtocolPrefix(targetProviderType);
-                             const fallbackProtocol = getProtocolPrefix(fallbackType);
-                             
-                             if (targetProtocol !== fallbackProtocol) continue;
-                             
-                             // 检查模型支持
-                             const supportedModels = getProviderModels(fallbackType);
-                             if (supportedModels.length > 0 && !supportedModels.includes(targetModel)) continue;
-                             
-                             const fallbackSelectedConfig = await this.selectProvider(fallbackType, targetModel, options);
-                             if (fallbackSelectedConfig) {
-                                 this._log('info', `Fallback activated (Model Mapping -> Chain): ${providerType} (${requestedModel}) -> ${targetProviderType} -> ${fallbackType} (${targetModel}) (uuid: ${fallbackSelectedConfig.uuid})`);
-                                 return {
-                                     config: fallbackSelectedConfig,
-                                     actualProviderType: fallbackType,
-                                     isFallback: true,
-                                     actualModel: targetModel
-                                 };
-                             }
+                            // 检查协议兼容性 (目标类型 vs 它的 fallback)
+                            const targetProtocol = getProtocolPrefix(targetProviderType);
+                            const fallbackProtocol = getProtocolPrefix(fallbackType);
+
+                            if (targetProtocol !== fallbackProtocol) continue;
+
+                            // 检查模型支持
+                            const supportedModels = getProviderModels(fallbackType);
+                            if (supportedModels.length > 0 && !supportedModels.includes(targetModel)) continue;
+
+                            const fallbackSelectedConfig = await this.selectProvider(fallbackType, targetModel, options);
+                            if (fallbackSelectedConfig) {
+                                this._log('info', `Fallback activated (Model Mapping -> Chain): ${providerType} (${requestedModel}) -> ${targetProviderType} -> ${fallbackType} (${targetModel}) (uuid: ${fallbackSelectedConfig.uuid})`);
+                                return {
+                                    config: fallbackSelectedConfig,
+                                    actualProviderType: fallbackType,
+                                    isFallback: true,
+                                    actualModel: targetModel
+                                };
+                            }
                         }
                     }
                 } else {
@@ -828,7 +851,7 @@ export class ProviderPoolManager {
             unhealthy: 0,
             disabled: 0
         };
-        
+
         for (const p of providers) {
             if (p.config.isDisabled) {
                 stats.disabled++;
@@ -838,7 +861,7 @@ export class ProviderPoolManager {
                 stats.unhealthy++;
             }
         }
-        
+
         return stats;
     }
 
@@ -857,10 +880,10 @@ export class ProviderPoolManager {
         if (provider) {
             provider.config.needsRefresh = true;
             this._log('info', `Marked provider ${providerConfig.uuid} as needsRefresh. Enqueuing...`);
-            
+
             // 推入异步刷新队列
             this._enqueueRefresh(providerType, provider, true);
-            
+
             this._debouncedSave(providerType);
         }
     }
@@ -902,7 +925,7 @@ export class ProviderPoolManager {
             if (provider.config.errorCount >= this.maxErrorCount) {
                 provider.config.isHealthy = false;
                 this._log('warn', `Marked provider as unhealthy: ${providerConfig.uuid} for type ${providerType}. Total errors: ${provider.config.errorCount}`);
-            } 
+            }
 
             this._debouncedSave(providerType);
         }
@@ -933,7 +956,7 @@ export class ProviderPoolManager {
             }
 
             this._log('warn', `Immediately marked provider as unhealthy: ${providerConfig.uuid} for type ${providerType}. Reason: ${errorMessage || 'Authentication error'}`);
-           
+
             this._debouncedSave(providerType);
         }
     }
@@ -997,22 +1020,22 @@ export class ProviderPoolManager {
             provider.config.needsRefresh = false;
             provider.config.lastErrorTime = null;
             provider.config.lastErrorMessage = null;
-            
+
             // 更新健康检测信息
             if (healthCheckModel) {
                 provider.config.lastHealthCheckTime = new Date().toISOString();
                 provider.config.lastHealthCheckModel = healthCheckModel;
             }
-            
+
             // 只有在明确要求重置使用计数时才重置
             if (resetUsageCount) {
                 provider.config.usageCount = 0;
-            }else{
+            } else {
                 provider.config.usageCount++;
                 provider.config.lastUsed = new Date().toISOString();
             }
             this._log('info', `Marked provider as healthy: ${provider.config.uuid} for type ${providerType}${resetUsageCount ? ' (usage count reset)' : ''}`);
-            
+
             this._debouncedSave(providerType);
         }
     }
@@ -1058,7 +1081,7 @@ export class ProviderPoolManager {
             provider.config.errorCount = 0;
             provider.config.usageCount = 0;
             this._log('info', `Reset provider counters: ${provider.config.uuid} for type ${providerType}`);
-            
+
             this._debouncedSave(providerType);
         }
     }
@@ -1118,16 +1141,16 @@ export class ProviderPoolManager {
         if (provider) {
             const oldUuid = provider.config.uuid;
             // 生成新的 UUID
-            const newUuid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+            const newUuid = 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
                 const r = Math.random() * 16 | 0;
                 const v = c === 'x' ? r : (r & 0x3 | 0x8);
                 return v.toString(16);
             });
-            
+
             // 更新 provider 的 UUID
             provider.uuid = newUuid;
             provider.config.uuid = newUuid;
-            
+
             // 同时更新 providerPools 中的原始数据
             const poolArray = this.providerPools[providerType];
             if (poolArray) {
@@ -1136,13 +1159,13 @@ export class ProviderPoolManager {
                     originalProvider.uuid = newUuid;
                 }
             }
-            
+
             this._log('info', `Refreshed provider UUID: ${oldUuid} -> ${newUuid} for type ${providerType}`);
             this._debouncedSave(providerType);
-            
+
             return newUuid;
         }
-        
+
         this._log('warn', `Provider not found for UUID refresh: ${providerConfig.uuid} in ${providerType}`);
         return null;
     }
@@ -1155,25 +1178,25 @@ export class ProviderPoolManager {
     _checkAndRecoverScheduledProviders(providerType = null) {
         const now = new Date();
         const typesToCheck = providerType ? [providerType] : Object.keys(this.providerStatus);
-        
+
         for (const type of typesToCheck) {
             const providers = this.providerStatus[type] || [];
             for (const providerStatus of providers) {
                 const config = providerStatus.config;
-                
+
                 // 检查是否有 scheduledRecoveryTime 且已到恢复时间
                 if (config.scheduledRecoveryTime && !config.isHealthy) {
                     const recoveryTime = new Date(config.scheduledRecoveryTime);
                     if (now >= recoveryTime) {
                         this._log('info', `Auto-recovering provider ${config.uuid} (${type}). Scheduled recovery time reached: ${recoveryTime.toISOString()}`);
-                        
+
                         // 恢复健康状态
                         config.isHealthy = true;
                         config.errorCount = 0;
                         config.lastErrorTime = null;
                         config.lastErrorMessage = null;
                         config.scheduledRecoveryTime = null; // 清除恢复时间
-                        
+
                         // 保存更改
                         this._debouncedSave(type);
                     }
@@ -1189,10 +1212,10 @@ export class ProviderPoolManager {
     async performHealthChecks(isInit = false) {
         this._log('info', 'Performing health checks on all providers...');
         const now = new Date();
-        
+
         // 首先检查并恢复已到恢复时间的提供商
         this._checkAndRecoverScheduledProviders();
-        
+
         for (const providerType in this.providerStatus) {
             for (const providerStatus of this.providerStatus[providerType]) {
                 const providerConfig = providerStatus.config;
@@ -1216,13 +1239,13 @@ export class ProviderPoolManager {
                 try {
                     // Perform actual health check based on provider type
                     const healthResult = await this._checkProviderHealth(providerType, providerConfig);
-                    
+
                     if (healthResult === null) {
                         this._log('debug', `Health check for ${providerConfig.uuid} (${providerType}) skipped: Check not implemented.`);
                         this.resetProviderCounters(providerType, providerConfig);
                         continue;
                     }
-                    
+
                     if (healthResult.success) {
                         if (!providerStatus.config.isHealthy) {
                             // Provider was unhealthy but is now healthy
@@ -1239,7 +1262,7 @@ export class ProviderPoolManager {
                         // Provider is not healthy
                         this._log('warn', `Health check for ${providerConfig.uuid} (${providerType}) failed: ${healthResult.errorMessage || 'Provider is not responding correctly.'}`);
                         this.markProviderUnhealthy(providerType, providerConfig, healthResult.errorMessage);
-                        
+
                         // 更新健康检测时间和模型（即使失败也记录）
                         providerStatus.config.lastHealthCheckTime = new Date().toISOString();
                         if (healthResult.modelName) {
@@ -1264,7 +1287,7 @@ export class ProviderPoolManager {
     _buildHealthCheckRequests(providerType, modelName) {
         const baseMessage = { role: 'user', content: 'Hi' };
         const requests = [];
-        
+
         // Gemini 使用 contents 格式
         if (providerType.startsWith('gemini')) {
             requests.push({
@@ -1275,7 +1298,7 @@ export class ProviderPoolManager {
             });
             return requests;
         }
-        
+
         // Kiro OAuth 只支持 messages 格式
         if (providerType.startsWith('claude-kiro')) {
             requests.push({
@@ -1285,7 +1308,7 @@ export class ProviderPoolManager {
             });
             return requests;
         }
-        
+
         // OpenAI Custom Responses 使用特殊格式
         if (providerType === MODEL_PROVIDER.OPENAI_CUSTOM_RESPONSES) {
             requests.push({
@@ -1294,13 +1317,13 @@ export class ProviderPoolManager {
             });
             return requests;
         }
-        
+
         // 其他提供商（OpenAI、Claude、Qwen）使用标准 messages 格式
         requests.push({
             messages: [baseMessage],
             model: modelName
         });
-        
+
         return requests;
     }
 
@@ -1312,21 +1335,25 @@ export class ProviderPoolManager {
      * @returns {Promise<{success: boolean, modelName: string, errorMessage: string}|null>} - Health check result object or null if check not implemented.
      */
     async _checkProviderHealth(providerType, providerConfig, forceCheck = false) {
-        // 如果未启用健康检查且不是强制检查，返回 null（提前返回，避免不必要的计算）
-        if (!providerConfig.checkHealth && !forceCheck) {
+        // --- V2: Improved Self-Healing ---
+        // Even if checkHealth is disabled in config, if the provider is currently UNHEALTHY,
+        // we should try to heal it anyway. This prevents "sticky" unhealthy nodes when checkHealth is false.
+        const shouldCheck = providerConfig.checkHealth || forceCheck || !providerConfig.isHealthy;
+
+        if (!shouldCheck) {
             return null;
         }
 
         // 确定健康检查使用的模型名称
         const modelName = providerConfig.checkModelName ||
-                        ProviderPoolManager.DEFAULT_HEALTH_CHECK_MODELS[providerType];
+            ProviderPoolManager.DEFAULT_HEALTH_CHECK_MODELS[providerType];
 
         if (!modelName) {
             this._log('warn', `Unknown provider type for health check: ${providerType}. Please check DEFAULT_HEALTH_CHECK_MODELS.`);
-            return { 
-                success: false, 
-                modelName: null, 
-                errorMessage: `Unknown provider type '${providerType}'. No default health check model configured.` 
+            return {
+                success: false,
+                modelName: null,
+                errorMessage: `Unknown provider type '${providerType}'. No default health check model configured.`
             };
         }
 
@@ -1360,7 +1387,7 @@ export class ProviderPoolManager {
                 };
 
                 await serviceAdapter.generateContent(modelName, requestWithSignal);
-                
+
                 clearTimeout(timeoutId);
                 return { success: true, modelName, errorMessage: null };
             } catch (error) {
@@ -1383,18 +1410,18 @@ export class ProviderPoolManager {
     _debouncedSave(providerType) {
         // 将待保存的 providerType 添加到集合中
         this.pendingSaves.add(providerType);
-        
+
         // 清除之前的定时器
         if (this.saveTimer) {
             clearTimeout(this.saveTimer);
         }
-        
+
         // 设置新的定时器
         this.saveTimer = setTimeout(() => {
             this._flushPendingSaves();
         }, this.saveDebounceTime);
     }
-    
+
     /**
      * 批量保存所有待保存的 providerType（优化为单次文件写入）
      * @private
@@ -1402,14 +1429,14 @@ export class ProviderPoolManager {
     async _flushPendingSaves() {
         const typesToSave = Array.from(this.pendingSaves);
         if (typesToSave.length === 0) return;
-        
+
         this.pendingSaves.clear();
         this.saveTimer = null;
-        
+
         try {
             const filePath = this.globalConfig.PROVIDER_POOLS_FILE_PATH || 'configs/provider_pools.json';
             let currentPools = {};
-            
+
             // 一次性读取文件
             try {
                 const fileContent = await fs.promises.readFile(filePath, 'utf8');
@@ -1443,7 +1470,7 @@ export class ProviderPoolManager {
                     this._log('warn', `Attempted to save unknown providerType: ${providerType}`);
                 }
             }
-            
+
             // 一次性写入文件
             await fs.promises.writeFile(filePath, JSON.stringify(currentPools, null, 2), 'utf8');
             this._log('info', `configs/provider_pools.json updated successfully for types: ${typesToSave.join(', ')}`);
